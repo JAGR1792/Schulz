@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-12">
+        <div class="card shadow">
+            <div class="card-header bg-primary text-white">
+                <h4 class="mb-0">Análisis de Comunidades e Influencers en Debates Online</h4>
+            </div>
+            <div class="card-body">
+                <div class="row mb-4">
+                    <div class="col-md-12">
+                        <p>Esta herramienta permite analizar la estructura de un debate online para detectar:</p>
+                        <ul>
+                            <li><strong>Comunidades</strong> - Grupos de usuarios que interactúan más entre sí que con el resto</li>
+                            <li><strong>Influencers</strong> - Usuarios con posiciones centrales en el debate</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <form id="formAnalisis" action="/cargar_datos" method="post" enctype="multipart/form-data">
+                    <div class="row mb-3">
+                        <div class="col-md-12">
+                            <h5>1. Ingresa los datos</h5>
+                            <ul class="nav nav-tabs" id="entradaTabs" role="tablist">
+                                <li class="nav-item" role="presentation">
+                                    <button class="nav-link active" id="archivo-tab" data-bs-toggle="tab" 
+                                            data-bs-target="#archivo" type="button" role="tab">Subir archivo</button>
+                                </li>
+                                <li class="nav-item" role="presentation">
+                                    <button class="nav-link" id="texto-tab" data-bs-toggle="tab" 
+                                            data-bs-target="#texto" type="button" role="tab">Pegar texto</button>
+                                </li>
+                            </ul>
+                            <div class="tab-content border border-top-0 p-3" id="entradaTabsContent">
+                                <div class="tab-pane fade show active" id="archivo" role="tabpanel">
+                                    <div class="mb-3">
+                                        <label for="archivo_datos" class="form-label">Archivo CSV o de texto</label>
+                                        <input class="form-control" type="file" id="archivo_datos" name="archivo_datos">
+                                        <div class="form-text">Formato: fuente,destino[,peso] o fuente destino [peso]</div>
+                                    </div>
+                                </div>
+                                <div class="tab-pane fade" id="texto" role="tabpanel">
+                                    <div class="mb-3">
+                                        <label for="texto_datos" class="form-label">Datos de aristas (una por línea)</label>
+                                        <textarea class="form-control" id="texto_datos" name="texto_datos" 
+                                                  rows="8" placeholder="alice,bob&#10;alice,charlie&#10;bob,david"></textarea>
+                                        <div class="form-text">Formato: fuente,destino[,peso] o fuente destino [peso]</div>
+                                    </div>
+                                </div>
+                                <input type="hidden" id="tipo_entrada" name="tipo_entrada" value="archivo">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row mb-3">
+                        <div class="col-md-12">
+                            <h5>2. Configura el análisis</h5>
+                            <div class="card p-3">
+                                <div class="row">
+                                    <div class="col-md-4">
+                                        <div class="form-check mb-2">
+                                            <input class="form-check-input" type="checkbox" id="es_dirigido" name="es_dirigido" value="true">
+                                            <label class="form-check-label" for="es_dirigido">
+                                                Grafo dirigido
+                                            </label>
+                                            <div class="form-text">Activa si las relaciones tienen dirección</div>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="form-check mb-2">
+                                            <input class="form-check-input" type="checkbox" id="tiene_pesos" name="tiene_pesos" value="true">
+                                            <label class="form-check-label" for="tiene_pesos">
+                                                Incluir pesos
+                                            </label>
+                                            <div class="form-text">Activa si las aristas tienen valores numéricos</div>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="mb-2">
+                                            <label for="algoritmo_comunidades" class="form-label">Algoritmo de comunidades</label>
+                                            <select class="form-select" id="algoritmo_comunidades" name="algoritmo_comunidades">
+                                                <option value="louvain" selected>Louvain</option>
+                                                <option value="greedy">Greedy Modularity</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-12 text-center">
+                            <button type="submit" class="btn btn-primary btn-lg">
+                                <i class="bi bi-graph-up"></i> Analizar grafo
+                            </button>
+                        </div>
+                    </div>
+                </form>
+
+                <!-- Contenedor para mostrar progreso -->
+                <div id="contenedorProgreso" class="mt-4 d-none">
+                    <h5>Procesando datos...</h5>
+                    <div class="progress mb-3">
+                        <div id="barraProgreso" class="progress-bar progress-bar-striped progress-bar-animated" 
+                             role="progressbar" style="width: 0%"></div>
+                    </div>
+                    <p id="mensajeEstado" class="text-center">Iniciando procesamiento...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Manejar los tabs
+    document.querySelectorAll('#entradaTabs button').forEach(function(tab) {
+        tab.addEventListener('click', function(e) {
+            const tipoEntrada = this.id.split('-')[0];
+            document.getElementById('tipo_entrada').value = tipoEntrada;
+        });
+    });
+
+    // Enviar formulario con AJAX
+    document.getElementById('formAnalisis').addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        // Validar entrada
+        const tipoEntrada = document.getElementById('tipo_entrada').value;
+        if (tipoEntrada === 'archivo' && !document.getElementById('archivo_datos').files.length) {
+            alert('Por favor selecciona un archivo');
+            return;
+        } else if (tipoEntrada === 'texto' && !document.getElementById('texto_datos').value.trim()) {
+            alert('Por favor ingresa datos en el área de texto');
+            return;
+        }
+        
+        // Mostrar barra de progreso
+        document.getElementById('contenedorProgreso').classList.remove('d-none');
+        
+        // Enviar datos
+        const formData = new FormData(this);
+        
+        fetch('/cargar_datos', {
+            method: 'POST',
+            body: formData
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.estado === 'iniciado') {
+                // Iniciar monitoreo de progreso
+                monitorearProgreso(data.id_tarea);
+            } else {
+                mostrarError(data.mensaje);
+            }
+        })
+        .catch(error => {
+            mostrarError('Error al enviar datos: ' + error);
+        });
+    });
+    
+    function monitorearProgreso(idTarea) {
+        // Consultar estado cada segundo
+        const interval = setInterval(function() {
+            fetch(`/estado_tarea/${idTarea}`)
+            .then(response => response.json())
+            .then(data => {
+                // Actualizar barra de progreso
+                const barraProgreso = document.getElementById('barraProgreso');
+                barraProgreso.style.width = `${data.progreso}%`;
+                barraProgreso.setAttribute('aria-valuenow', data.progreso);
+                
+                // Actualizar mensaje
+                document.getElementById('mensajeEstado').textContent = data.mensaje;
+                
+                // Si terminó, redirigir a resultados
+                if (data.estado === 'completado') {
+                    clearInterval(interval);
+                    window.location.href = `/resultados/${idTarea}`;
+                } else if (data.estado === 'error') {
+                    clearInterval(interval);
+                    mostrarError(data.mensaje);
+                }
+            })
+            .catch(error => {
+                clearInterval(interval);
+                mostrarError('Error al monitorear progreso: ' + error);
+            });
+        }, 1000);
+    }
+    
+    function mostrarError(mensaje) {
+        const barraProgreso = document.getElementById('barraProgreso');
+        barraProgreso.classList.remove('progress-bar-animated', 'progress-bar-striped');
+        barraProgreso.classList.add('bg-danger');
+        document.getElementById('mensajeEstado').textContent = mensaje;
+    }
+});
+</script>
+{% endblock %}

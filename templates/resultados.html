@@ -1,0 +1,527 @@
+{% extends "base.html" %}
+
+{% block extra_css %}
+<style>
+    .tooltip {
+        position: absolute;
+        padding: 10px;
+        background: rgba(0,0,0,0.8);
+        color: white;
+        border-radius: 5px;
+        pointer-events: none;
+        z-index: 1000;
+    }
+    
+    #contenedorGrafo {
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        min-height: 500px;
+        position: relative;
+        overflow: hidden;
+    }
+    
+    .lista-influencers {
+        max-height: 400px;
+        overflow-y: auto;
+    }
+    
+    .badge-comunidad {
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        margin-right: 5px;
+    }
+    
+    .card-comunidad {
+        transition: all 0.3s;
+    }
+    
+    .card-comunidad:hover {
+        transform: translateY(-5px);
+        box-shadow: 0 10px 20px rgba(0,0,0,0.1);
+    }
+    
+    .controles {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        z-index: 100;
+        background: rgba(255,255,255,0.8);
+        padding: 10px;
+        border-radius: 5px;
+        box-shadow: 0 0 10px rgba(0,0,0,0.1);
+    }
+    
+    .progress-small {
+        height: 5px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="row mb-3">
+    <div class="col-12">
+        <div class="card shadow">
+            <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+                <h4 class="mb-0">Resultados del Análisis</h4>
+                <div>
+                    <div class="btn-group">
+                        <a href="#" class="btn btn-sm btn-light" onclick="exportarDatos('csv')">
+                            <i class="bi bi-file-earmark-arrow-down"></i> Exportar CSV
+                        </a>
+                        <a href="#" class="btn btn-sm btn-light" onclick="exportarDatos('json')">
+                            <i class="bi bi-file-earmark-code"></i> Exportar JSON
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <div class="card-body">
+                <!-- Mensajes para errores o información -->
+                <div id="alertaMensajes" class="d-none"></div>
+                
+                <!-- Panel de carga -->
+                <div id="panelCarga" class="text-center my-5">
+                    <div class="spinner-border text-primary" role="status">
+                        <span class="visually-hidden">Cargando...</span>
+                    </div>
+                    <p class="mt-2">Cargando resultados...</p>
+                </div>
+                
+                <!-- Contenedor para el resumen que se mostrará después de cargar -->
+                <div id="contenidoResultados" class="d-none">
+                    <div class="row mb-4">
+                        <div class="col-md-6">
+                            <div class="card h-100">
+                                <div class="card-header bg-light">
+                                    <h5 class="mb-0">Resumen del grafo</h5>
+                                </div>
+                                <div class="card-body">
+                                    <table class="table">
+                                        <tr>
+                                            <th>Nodos</th>
+                                            <td id="totalNodos">-</td>
+                                        </tr>
+                                        <tr>
+                                            <th>Aristas</th>
+                                            <td id="totalAristas">-</td>
+                                        </tr>
+                                        <tr>
+                                            <th>Comunidades</th>
+                                            <td id="totalComunidades">-</td>
+                                        </tr>
+                                        <tr>
+                                            <th>Algoritmo utilizado</th>
+                                            <td id="algoritmoUtilizado">-</td>
+                                        </tr>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="card h-100">
+                                <div class="card-header bg-light">
+                                    <h5 class="mb-0">Influencers Globales</h5>
+                                </div>
+                                <div class="card-body">
+                                    <div class="lista-influencers" id="listaInfluencersGlobal">
+                                        <p class="text-center">Cargando influencers...</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="row mb-4">
+                        <div class="col-12">
+                            <div class="card">
+                                <div class="card-header bg-light">
+                                    <h5 class="mb-0">Visualización del grafo</h5>
+                                </div>
+                                <div class="card-body p-0">
+                                    <div id="contenedorGrafo">
+                                        <div class="controles">
+                                            <div class="form-check mb-2">
+                                                <input class="form-check-input" type="checkbox" id="mostrarEtiquetas" checked>
+                                                <label class="form-check-label" for="mostrarEtiquetas">
+                                                    Mostrar etiquetas
+                                                </label>
+                                            </div>
+                                            <div class="mb-2">
+                                                <label for="tamanioNodos" class="form-label">Tamaño de nodos</label>
+                                                <input type="range" class="form-range" id="tamanioNodos" min="1" max="20" value="10">
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <h4 class="mb-3">Comunidades Detectadas</h4>
+                    <div id="contenedorComunidades" class="row"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const idTarea = '{{ id_tarea }}';
+    let datosGrafo;
+    let simulacion;
+    
+    // Colores para las comunidades
+    const colores = [
+        "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", 
+        "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
+        "#aec7e8", "#ffbb78", "#98df8a", "#ff9896", "#c5b0d5"
+    ];
+    
+    // Cargar datos
+    cargarDatos();
+    
+    function cargarDatos() {
+        fetch(`/datos_grafo/${idTarea}`)
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Error al cargar los datos');
+                }
+                return response.json();
+            })
+            .then(datos => {
+                datosGrafo = datos;
+                mostrarResultados(datos);
+            })
+            .catch(error => {
+                mostrarAlerta('error', `Error: ${error.message}`);
+                document.getElementById('panelCarga').classList.add('d-none');
+            });
+    }
+    
+    function mostrarResultados(datos) {
+        // Ocultar panel de carga
+        document.getElementById('panelCarga').classList.add('d-none');
+        
+        // Mostrar contenido de resultados
+        document.getElementById('contenidoResultados').classList.remove('d-none');
+        
+        // Actualizar resumen del grafo
+        document.getElementById('totalNodos').textContent = datos.nodos.length;
+        document.getElementById('totalAristas').textContent = datos.aristas.length;
+        document.getElementById('totalComunidades').textContent = Object.keys(datos.comunidades).length;
+        document.getElementById('algoritmoUtilizado').textContent = 
+            window.location.search.includes('algoritmo=greedy') ? 'Greedy Modularity' : 'Louvain';
+        
+        // Mostrar influencers globales
+        mostrarInfluencersGlobales(datos.top_influencers);
+        
+        // Mostrar comunidades
+        mostrarComunidades(datos.comunidades);
+        
+        // Inicializar visualización
+        inicializarVisualizacion(datos);
+    }
+    
+    function mostrarInfluencersGlobales(influencers) {
+        const contenedor = document.getElementById('listaInfluencersGlobal');
+        contenedor.innerHTML = '';
+        
+        if (!influencers || influencers.length === 0) {
+            contenedor.innerHTML = '<p class="text-center">No se encontraron influencers</p>';
+            return;
+        }
+        
+        const tabla = document.createElement('table');
+        tabla.className = 'table table-sm';
+        tabla.innerHTML = `
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Usuario</th>
+                    <th>Puntuación</th>
+                </tr>
+            </thead>
+            <tbody id="cuerpoTablaGlobal"></tbody>
+        `;
+        contenedor.appendChild(tabla);
+        
+        const cuerpoTabla = document.getElementById('cuerpoTablaGlobal');
+        
+        influencers.slice(0, 10).forEach((inf, index) => {
+            const fila = document.createElement('tr');
+            
+            const puntuacion = parseFloat(inf.puntuacion).toFixed(3);
+            const porcentaje = Math.round(inf.puntuacion * 100);
+            
+            fila.innerHTML = `
+                <td>${index + 1}</td>
+                <td>${inf.id}</td>
+                <td>
+                    <div class="d-flex align-items-center">
+                        <div class="me-2">${puntuacion}</div>
+                        <div class="flex-grow-1">
+                            <div class="progress progress-small">
+                                <div class="progress-bar" role="progressbar" style="width: ${porcentaje}%"></div>
+                            </div>
+                        </div>
+                    </div>
+                </td>
+            `;
+            cuerpoTabla.appendChild(fila);
+        });
+    }
+    
+    function mostrarComunidades(comunidades) {
+        const contenedor = document.getElementById('contenedorComunidades');
+        contenedor.innerHTML = '';
+        
+        Object.keys(comunidades).forEach((comunidad, i) => {
+            const nodos = comunidades[comunidad];
+            const color = colores[i % colores.length];
+            
+            const cardComunidad = document.createElement('div');
+            cardComunidad.className = 'col-md-4 mb-4';
+            cardComunidad.innerHTML = `
+                <div class="card card-comunidad">
+                    <div class="card-header bg-light">
+                        <h5 class="mb-0">
+                            <span class="badge-comunidad" style="background-color: ${color}"></span>
+                            Comunidad ${parseInt(comunidad) + 1}
+                            <span class="badge bg-secondary float-end">${nodos.length} nodos</span>
+                        </h5>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="lista-influencers p-3" style="max-height: 250px;">
+                            <h6>Top Influencers</h6>
+                            <div class="tabla-comunidad-${comunidad}"></div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            contenedor.appendChild(cardComunidad);
+            
+            // Generar tabla de influencers de la comunidad
+            const tablaComunidad = document.createElement('table');
+            tablaComunidad.className = 'table table-sm';
+            tablaComunidad.innerHTML = `
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Usuario</th>
+                        <th>Puntuación</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            `;
+            
+            const cuerpoTabla = tablaComunidad.querySelector('tbody');
+            
+            nodos.slice(0, 5).forEach((nodo, index) => {
+                const fila = document.createElement('tr');
+                
+                const puntuacion = parseFloat(nodo.puntuacion).toFixed(3);
+                const porcentaje = Math.round(nodo.puntuacion * 100);
+                
+                fila.innerHTML = `
+                    <td>${index + 1}</td>
+                    <td>${nodo.id}</td>
+                    <td>
+                        <div class="d-flex align-items-center">
+                            <div class="me-2">${puntuacion}</div>
+                            <div class="flex-grow-1">
+                                <div class="progress progress-small">
+                                    <div class="progress-bar" role="progressbar" style="width: ${porcentaje}%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </td>
+                `;
+                cuerpoTabla.appendChild(fila);
+            });
+            
+            document.querySelector(`.tabla-comunidad-${comunidad}`).appendChild(tablaComunidad);
+        });
+    }
+    
+    function inicializarVisualizacion(datos) {
+        const contenedor = document.getElementById('contenedorGrafo');
+        const ancho = contenedor.clientWidth;
+        const alto = contenedor.clientHeight || 500;
+        
+        // Crear tooltip
+        const tooltip = d3.select("body")
+            .append("div")
+            .attr("class", "tooltip")
+            .style("opacity", 0);
+        
+        // Crear SVG
+        const svg = d3.select("#contenedorGrafo")
+            .append("svg")
+            .attr("width", ancho)
+            .attr("height", alto)
+            .call(d3.zoom().on("zoom", (event) => {
+                container.attr("transform", event.transform);
+            }));
+        
+        const container = svg.append("g");
+        
+        // Crear simulación de fuerzas
+        simulacion = d3.forceSimulation(datos.nodos)
+            .force("link", d3.forceLink(datos.aristas)
+                .id(d => d.id)
+                .distance(100))
+            .force("charge", d3.forceManyBody().strength(-200))
+            .force("center", d3.forceCenter(ancho / 2, alto / 2))
+            .force("collision", d3.forceCollide().radius(d => Math.sqrt(d.valor) * 2 + 10));
+        
+        // Dibujar aristas
+        const links = container.selectAll("line")
+            .data(datos.aristas)
+            .enter()
+            .append("line")
+            .style("stroke", "#ddd")
+            .style("stroke-opacity", 0.6)
+            .style("stroke-width", d => Math.sqrt(d.valor || 1));
+        
+        // Dibujar nodos
+        const nodes = container.selectAll("circle")
+            .data(datos.nodos)
+            .enter()
+            .append("circle")
+            .attr("r", d => Math.sqrt(d.valor) * 2 + 5)
+            .style("fill", d => colores[d.grupo % colores.length])
+            .style("stroke", "#fff")
+            .style("stroke-width", 1.5)
+            .on("mouseover", function(event, d) {
+                // Mostrar tooltip con información del nodo
+                tooltip.transition()
+                    .duration(200)
+                    .style("opacity", .9);
+                
+                // Buscar datos adicionales del nodo
+                const nodoDatos = datos.nodos_datos.find(n => n.nodo === d.id);
+                
+                let contenidoTooltip = `
+                    <strong>${d.id}</strong><br>
+                    Comunidad: ${d.grupo + 1}<br>
+                    Puntuación: ${parseFloat(nodoDatos?.puntuacion_influencia || 0).toFixed(3)}<br>
+                    <hr style="margin: 5px 0">
+                `;
+                
+                if (nodoDatos) {
+                    contenidoTooltip += `
+                        Degree: ${parseFloat(nodoDatos.degree).toFixed(3)}<br>
+                        Betweenness: ${parseFloat(nodoDatos.betweenness).toFixed(3)}<br>
+                        Eigenvector: ${parseFloat(nodoDatos.eigenvector).toFixed(3)}
+                    `;
+                }
+                
+                tooltip.html(contenidoTooltip)
+                    .style("left", (event.pageX + 10) + "px")
+                    .style("top", (event.pageY - 28) + "px");
+                
+                // Resaltar el nodo
+                d3.select(this)
+                    .transition()
+                    .duration(200)
+                    .attr("r", Math.sqrt(d.valor) * 2 + 10)
+                    .style("stroke", "#000")
+                    .style("stroke-width", 2);
+            })
+            .on("mouseout", function(event, d) {
+                // Ocultar tooltip
+                tooltip.transition()
+                    .duration(500)
+                    .style("opacity", 0);
+                
+                // Restaurar el nodo
+                d3.select(this)
+                    .transition()
+                    .duration(200)
+                    .attr("r", Math.sqrt(d.valor) * 2 + 5)
+                    .style("stroke", "#fff")
+                    .style("stroke-width", 1.5);
+            })
+            .call(d3.drag()
+                .on("start", dragStarted)
+                .on("drag", dragged)
+                .on("end", dragEnded));
+        
+        // Añadir etiquetas
+        const labels = container.selectAll("text")
+            .data(datos.nodos)
+            .enter()
+            .append("text")
+            .text(d => d.id)
+            .style("font-size", "10px")
+            .style("text-anchor", "middle")
+            .style("fill", "#333")
+            .style("pointer-events", "none")
+            .style("opacity", 1)
+            .attr("dy", ".35em");
+        
+        // Actualizar posiciones en cada tick
+        simulacion.on("tick", () => {
+            links
+                .attr("x1", d => d.source.x)
+                .attr("y1", d => d.source.y)
+                .attr("x2", d => d.target.x)
+                .attr("y2", d => d.target.y);
+            
+            nodes
+                .attr("cx", d => d.x)
+                .attr("cy", d => d.y);
+            
+            labels
+                .attr("x", d => d.x)
+                .attr("y", d => d.y);
+        });
+        
+        // Controles de visualización
+        document.getElementById('mostrarEtiquetas').addEventListener('change', function() {
+            labels.style("opacity", this.checked ? 1 : 0);
+        });
+        
+        document.getElementById('tamanioNodos').addEventListener('input', function() {
+            const factor = parseFloat(this.value);
+            nodes.attr("r", d => Math.sqrt(d.valor) * factor * 0.2 + 5);
+        });
+        
+        function dragStarted(event, d) {
+            if (!event.active) simulacion.alphaTarget(0.3).restart();
+            d.fx = d.x;
+            d.fy = d.y;
+        }
+        
+        function dragged(event, d) {
+            d.fx = event.x;
+            d.fy = event.y;
+        }
+        
+        function dragEnded(event, d) {
+            if (!event.active) simulacion.alphaTarget(0);
+            d.fx = null;
+            d.fy = null;
+        }
+    }
+    
+    // Función para exportar datos
+    window.exportarDatos = function(formato) {
+        window.location.href = `/exportar/${idTarea}/${formato}`;
+    }
+    
+    // Función para mostrar alertas
+    function mostrarAlerta(tipo, mensaje) {
+        const alertaDiv = document.getElementById('alertaMensajes');
+        alertaDiv.className = `alert alert-${tipo === 'error' ? 'danger' : 'info'}`;
+        alertaDiv.innerHTML = mensaje;
+        alertaDiv.classList.remove('d-none');
+    }
+});
+</script>
+{% endblock %}
